@@ -1,0 +1,19 @@
+{
+  "name": "relayshift-web",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test:meeting": "node --test test/meeting.integration.cjs",
+    "test:relayshift": "node --test test/relayshift.e2e.cjs"
+  },
+  "dependencies": {
+    "mediasoup-client": "^3.19.0",
+    "socket.io-client": "^4.8.3"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1",
+    "vite": "^7.1.0"
+  }
+}

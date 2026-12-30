@@ -1,0 +1,17 @@
+{
+  "name": "relayshift",
+  "private": true,
+  "scripts": {
+    "dev": "npm run dev --prefix apps/web",
+    "dev:sfu": "npm run start --prefix services/mediasoup-sfu",
+    "dev:api": "npm run start --prefix apps/api",
+    "migrate": "npm run migrate --prefix apps/api",
+    "worker:outbox": "npm run worker:outbox --prefix apps/api",
+    "worker:analytics": "npm run worker:analytics --prefix apps/api",
+    "worker:notifications": "npm run worker:notifications --prefix apps/api",
+    "queue:status": "npm run queue:status --prefix apps/api",
+    "benchmark:health": "node scripts/benchmark-health.cjs",
+    "test:relayshift": "npm run test:relayshift --prefix apps/web",
+    "build": "npm run build --prefix apps/web"
+  }
+}

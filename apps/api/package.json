@@ -1,0 +1,19 @@
+{
+  "name": "relayshift-api",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "migrate": "node src/migrate.js",
+    "worker:outbox": "node src/outbox-worker.js",
+    "worker:analytics": "node src/analytics-worker.js",
+    "worker:notifications": "node src/notifications-worker.js",
+    "queue:status": "node src/queue-status.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "pg": "^8.16.3",
+    "redis": "^6.3.1"
+  }
+}
