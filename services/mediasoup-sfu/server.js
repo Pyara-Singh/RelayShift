@@ -22,7 +22,14 @@ let presence;
 let realtimeSubscriber;
 let mediaLease;
 let draining = false;
-app.get("/health", (_req, res) => { const ready = !draining && Boolean(worker) && (!presence || presence.client.isReady) && (!config.nodeId || Boolean(mediaLease)); res.status(ready ? 200 : 503).json({ ready, draining }); });
+app.get("/health", (req, res) => {
+  const origin = req.get("origin");
+  res.vary("Origin");
+  if (config.origins.includes(origin)) res.set("Access-Control-Allow-Origin", origin);
+  res.set("Cache-Control", "no-store");
+  const ready = !draining && Boolean(worker) && (!presence || presence.client.isReady) && (!config.nodeId || Boolean(mediaLease));
+  res.status(ready ? 200 : 503).json({ ready, draining });
+});
 
 // ======================
 // MEDIASOUP SETUP

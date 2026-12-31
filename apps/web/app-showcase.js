@@ -4,7 +4,7 @@ import { io } from "socket.io-client";
 const $ = (selector) => document.querySelector(selector);
 const SFU_URL = import.meta.env.VITE_SFU_URL || "http://localhost:13101";
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:13102";
-const RELAYSHIFT = import.meta.env.VITE_RELAYSHIFT !== "false";
+const STANDBY_URL = import.meta.env.VITE_STANDBY_URL || "http://localhost:13104";
 let sessionToken = sessionStorage.getItem("lesgomeet.session") || "";
 let createdMeetingId;
 let activeMeetingId, activeRole;
@@ -14,16 +14,13 @@ async function api(path, body, method = "POST") {
   if (!response.ok) throw Object.assign(new Error(data.error || "Request failed"), { status: response.status });
   return data;
 }
-const authSection = document.createElement("section");
-authSection.className = "join-card";
-authSection.innerHTML = `<h2>Account</h2><form id="auth-form"><label>Name (for registration)<input id="auth-name" maxlength="80" autocomplete="name"></label><label>Email<input id="auth-email" type="email" autocomplete="email" required></label><label>Password<input id="auth-password" type="password" minlength="12" maxlength="128" autocomplete="current-password" required></label><button type="submit">Sign in</button><button type="button" id="register">Create account</button></form><label>Meeting title<input id="meeting-title" maxlength="160" value="Meeting"></label><button type="button" id="create-meeting">Create meeting</button><label>Invite an existing user by email<input id="invite-email" type="email"></label><button type="button" id="invite-user">Add participant</button><button type="button" id="sign-out">Sign out</button>`;
-const memberList = document.createElement("ul"); memberList.setAttribute("aria-label", "Meeting members"); authSection.append(memberList);
-const meetingList = document.createElement("ul"); meetingList.setAttribute("aria-label", "Your meetings"); authSection.append(meetingList);
-const refreshMeetingsButton = document.createElement("button"); refreshMeetingsButton.type = "button"; refreshMeetingsButton.textContent = "Show my meetings"; authSection.append(refreshMeetingsButton);
-const endMeetingButton = document.createElement("button"); endMeetingButton.type = "button"; endMeetingButton.textContent = "End selected meeting"; authSection.append(endMeetingButton);
+const memberList = $("#member-list");
+const meetingList = $("#meeting-list");
+const refreshMeetingsButton = $("#show-meetings");
+const endMeetingButton = $("#end-selected");
 endMeetingButton.onclick = async () => { try { if (!createdMeetingId) throw new Error("Select a meeting you host first."); await api(`/v1/meetings/${createdMeetingId}/end`, {}); createdMeetingId = undefined; memberList.replaceChildren(); await refreshMeetings(); status("Meeting ended."); } catch (error) { status(error.message, true); } };
-const notificationList = document.createElement("ul"); notificationList.setAttribute("aria-label", "Notifications"); authSection.append(notificationList);
-const notificationsButton = document.createElement("button"); notificationsButton.type = "button"; notificationsButton.textContent = "Show notifications"; authSection.append(notificationsButton);
+const notificationList = $("#notification-list");
+const notificationsButton = $("#show-notifications");
 async function refreshNotifications() {
   const { notifications } = await api("/v1/notifications", undefined, "GET");
   notificationList.replaceChildren();
@@ -64,20 +61,80 @@ async function refreshMembers() {
     memberList.append(item);
   }
 }
-document.querySelector("#lobby .intro").append(authSection);
-$("#name").required = false;
-$("#name").closest("label").hidden = true;
-$("#join-form > p").textContent = "Sign in, then enter a meeting code to join.";
 $("#room").value = new URLSearchParams(location.search).get("room") || "";
-async function login() {
-  const data = await api("/v1/auth/login", { email: $("#auth-email").value, password: $("#auth-password").value });
-  sessionToken = data.token; sessionStorage.setItem("lesgomeet.session", sessionToken); $("#auth-password").value = ""; status("Signed in");
+
+function renderAccount() {
+  $("#account-panel").hidden = Boolean(sessionToken);
+  $("#host-panel").hidden = !sessionToken;
 }
-$("#auth-form").onsubmit = async event => { event.preventDefault(); try { await login(); } catch (error) { status(error.message, true); } };
-$("#register").onclick = async () => { try { await api("/v1/auth/register", { email: $("#auth-email").value, password: $("#auth-password").value, displayName: $("#auth-name").value }); await login(); } catch (error) { status(error.message, true); } };
-$("#create-meeting").onclick = async () => { try { const meeting = await api("/v1/meetings", { title: $("#meeting-title").value }); createdMeetingId = meeting.id; $("#room").value = meeting.join_code; await refreshMembers(); status("Meeting created. Add participants by email before sharing its code."); } catch (error) { status(error.message, true); } };
-$("#invite-user").onclick = async () => { try { if (!createdMeetingId) throw new Error("Create a meeting first."); await api(`/v1/meetings/${createdMeetingId}/members`, { email: $("#invite-email").value }); await refreshMembers(); status("Participant added. Share the meeting code with them."); } catch (error) { status(error.message, true); } };
-$("#sign-out").onclick = async () => { try { if (sessionToken) await api("/v1/auth/logout", {}); sessionToken = ""; createdMeetingId = undefined; memberList.replaceChildren(); meetingList.replaceChildren(); notificationList.replaceChildren(); sessionStorage.removeItem("lesgomeet.session"); status("Signed out"); } catch (error) { status(error.message, true); } };
+renderAccount();
+
+async function login() {
+  const data = await api("/v1/auth/login", {
+    email: $("#auth-email").value,
+    password: $("#auth-password").value,
+  });
+  sessionToken = data.token;
+  sessionStorage.setItem("lesgomeet.session", sessionToken);
+  $("#auth-password").value = "";
+  renderAccount();
+  status("Signed in");
+}
+
+$("#auth-form").onsubmit = async event => {
+  event.preventDefault();
+  try { await login(); } catch (error) { status(error.message, true); }
+};
+$("#register").onclick = async () => {
+  if (!$("#auth-form").reportValidity()) return;
+  const displayName = $("#auth-name").value.trim();
+  if (!displayName) {
+    $("#auth-name").focus();
+    return status("Enter a display name to create an account.", true);
+  }
+  try {
+    await api("/v1/auth/register", {
+      email: $("#auth-email").value,
+      password: $("#auth-password").value,
+      displayName,
+    });
+    await login();
+  } catch (error) { status(error.message, true); }
+};
+$("#create-form").onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const meeting = await api("/v1/meetings", { title: $("#meeting-title").value });
+    createdMeetingId = meeting.id;
+    $("#room").value = meeting.join_code;
+    await refreshMembers();
+    status("Meeting created. Add participants by email before sharing its code.");
+  } catch (error) { status(error.message, true); }
+};
+$("#invite-form").onsubmit = async event => {
+  event.preventDefault();
+  if (!createdMeetingId) return status("Create or select a meeting you host first.", true);
+  try {
+    await api("/v1/meetings/" + createdMeetingId + "/members", { email: $("#invite-email").value });
+    await refreshMembers();
+    $("#invite-email").value = "";
+    status("Participant added. Share the meeting code with them.");
+  } catch (error) { status(error.message, true); }
+};
+$("#sign-out").onclick = async () => {
+  try {
+    if (sessionToken) await api("/v1/auth/logout", {});
+    sessionToken = "";
+    createdMeetingId = undefined;
+    memberList.replaceChildren();
+    meetingList.replaceChildren();
+    notificationList.replaceChildren();
+    sessionStorage.removeItem("lesgomeet.session");
+    renderAccount();
+    status("Signed out");
+  } catch (error) { status(error.message, true); }
+};
+
 const tiles = new Map();
 const peers = new Map();
 const displayedMessages = new Set();
@@ -90,19 +147,56 @@ let leaving = false;
 let cameraTrack, screenTrack, muted = false, cameraOff = false, raised = false;
 
 const statusLabel = $("#status");
-statusLabel.setAttribute("role", "status");
 const status = (message, bad = false) => { statusLabel.textContent = message; statusLabel.classList.toggle("bad", bad); };
 function emit(event, payload) {
   if (media?.socket.connected) media.socket.emit(event, payload);
 }
-if (RELAYSHIFT) {
-  document.title = "RelayShift — Live video failover";
-  $(".brand").innerHTML = "Relay<span>Shift</span>";
-  $(".intro .eyebrow").textContent = "LIVE VIDEO FAILOVER";
-  $(".intro h1").textContent = "A call that can recover from a server crash.";
-  $(".intro > p:last-of-type").textContent = "Join from two browsers, then watch both clients recover video when their media server goes offline.";
-  $(".feature-row").remove();
+const eventTime = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+});
+
+function recordConnection(title, tone = "info") {
+  const list = $("#connection-events");
+  const item = document.createElement("li");
+  const label = document.createElement("strong");
+  const timestamp = document.createElement("time");
+  const now = new Date();
+  label.textContent = title;
+  timestamp.dateTime = now.toISOString();
+  timestamp.textContent = eventTime.format(now);
+  item.dataset.tone = tone;
+  item.append(label, timestamp);
+  list.prepend(item);
+  if (list.children.length > 12) list.lastElementChild.remove();
+  $("#activity-empty").hidden = true;
 }
+
+function showCall(open) {
+  $("#lobby").classList.toggle("hidden", open);
+  $("#lobby-nav").classList.toggle("hidden", open);
+  $("#call").classList.toggle("hidden", !open);
+  $(open ? "#call-status-slot" : "#lobby-status-slot").append(statusLabel);
+  if (open) {
+    $("#call-title").focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+}
+
+async function refreshTopology() {
+  if ($("#lobby").classList.contains("hidden")) return;
+  await Promise.all([["primary", SFU_URL], ["standby", STANDBY_URL]].map(async ([node, url]) => {
+    let ready = false;
+    try {
+      const response = await fetch(new URL("/health", url), { cache: "no-store", signal: AbortSignal.timeout(2500) });
+      ready = response.ok && (await response.json()).ready === true;
+    } catch {}
+    const label = document.querySelector('[data-node-state="' + node + '"]');
+    label.dataset.state = ready ? "ready" : "unavailable";
+    label.textContent = ready ? "Ready" : "Unavailable";
+  }));
+}
+refreshTopology();
+setInterval(refreshTopology, 5000);
 
 async function loadDevices() {
   const devices = await navigator.mediaDevices.enumerateDevices();
@@ -117,7 +211,10 @@ loadDevices().catch(() => {});
 $("#join-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (joining) return;
-  if (!sessionToken) return status("Sign in before joining a meeting.", true);
+  if (!sessionToken) {
+    $("#auth-email").focus();
+    return status("Sign in before joining a meeting.", true);
+  }
   const code = $("#room").value.trim();
   joining = true;
   accessRevoked = false;
@@ -132,15 +229,17 @@ $("#join-form").addEventListener("submit", async (event) => {
     cameraTrack = localStream.getVideoTracks()[0];
     await loadDevices();
     history.replaceState({}, "", `?room=${encodeURIComponent(roomId)}`);
-    $("#lobby").classList.add("hidden"); $("#call").classList.remove("hidden"); $("#room-title").textContent = roomId;
+    $("#room-title").textContent = roomId;
+    showCall(true);
     addTile("local", displayName, localStream, true);
     await connectMedia(admission);
     endCallButton.hidden = activeRole !== 'host';
   } catch (error) {
     disconnectMedia();
     stopLocalTracks();
-    $("#call").classList.add("hidden");
-    $("#lobby").classList.remove("hidden");
+    showCall(false);
+    $("#connection-events").replaceChildren();
+    $("#activity-empty").hidden = false;
     tiles.get("local")?.element.remove();
     tiles.delete("local");
     status(error.message || "Unable to join.", true);
@@ -203,8 +302,15 @@ async function connectMedia(admission, recoveryStartedAt) {
   session.pendingProducers.clear();
   if (session.route) {
     statusLabel.dataset.mediaNode = session.route.id;
+    $("#current-relay").textContent = session.route.id === "primary" ? "Primary" : session.route.id === "standby" ? "Standby" : session.route.id;
+    recordConnection(
+      recoveryStartedAt ? "Media reconnected to " + session.route.id : "Connected to " + session.route.id,
+      "success"
+    );
     status(recoveryStartedAt ? `Connected to ${session.route.id}. Waiting for remote video…` : `Live on ${session.route.id}`);
   } else {
+    $("#current-relay").textContent = "Connected";
+    recordConnection("Media connected", "success");
     status("You’re in the meeting");
   }
   updateParticipants();
@@ -233,7 +339,9 @@ async function mediaLost(session) {
   recovering = true;
   const startedAt = performance.now();
   delete statusLabel.dataset.recoveryMs;
-  status(`Lost ${session.route.id}. Reconnecting…`);
+  $("#current-relay").textContent = "Reconnecting…";
+  recordConnection("Lost connection to " + session.route.id, "alert");
+  status("Lost " + session.route.id + ". Reconnecting…");
   disconnectMedia();
   try {
     while (performance.now() - startedAt < 20000 && !leaving && !accessRevoked) {
@@ -249,7 +357,11 @@ async function mediaLost(session) {
         await new Promise(resolve => setTimeout(resolve, 700));
       }
     }
-    if (!leaving && !accessRevoked) status("Couldn’t reconnect. Leave the call and join again.", true);
+    if (!leaving && !accessRevoked) {
+      $("#current-relay").textContent = "Disconnected";
+      recordConnection("Recovery timed out", "alert");
+      status("Couldn’t reconnect. Leave the call and join again.", true);
+    }
   } finally {
     recovering = false;
   }
@@ -273,7 +385,10 @@ async function subscribe(session, producerId, peerId) {
         session.firstFrame = true;
         const elapsed = Math.round(performance.now() - session.recoveryStartedAt);
         statusLabel.dataset.recoveryMs = elapsed;
-        status(`Video recovered on ${session.route.id} in ${(elapsed / 1000).toFixed(2)} s`);
+        const duration = (elapsed / 1000).toFixed(2) + " s";
+        $("#last-recovery").textContent = duration;
+        recordConnection("First remote video frame · " + duration, "success");
+        status("Video recovered on " + session.route.id + " in " + duration);
       });
     }
     await call("resumeConsumer", { consumerId: consumer.id });
@@ -306,7 +421,10 @@ function updateParticipants() {
     const avatar = document.createElement("span"); avatar.className = "avatar"; avatar.textContent = name[0]?.toUpperCase() || "?";
     const label = document.createElement("span"); label.textContent = `${name}${id === "local" ? " (You)" : ""}`;
     row.append(avatar, label); list.append(row);
-  }); $("#participant-count").textContent = peers.size + 1;
+  });
+  const total = peers.size + 1;
+  $("#participant-count").textContent = total;
+  $("#stage-count").textContent = total + (total === 1 ? " participant" : " participants");
 }
 function addChat(name, text, own = false) { const item = document.createElement("article"); item.className = `message ${own ? "self" : ""}`; item.innerHTML = `<b></b><p></p>`; item.querySelector("b").textContent = name; item.querySelector("p").textContent = text; $("#messages").append(item); $("#messages").scrollTop = $("#messages").scrollHeight; }
 async function refreshChat() {
@@ -373,7 +491,7 @@ async function stopSharing() {
   $("#btn-share span").textContent = "Present";
   await media?.videoProducer?.replaceTrack({ track: cameraTrack });
 }
-$("#btn-hand").onclick = () => { raised = !raised; emit("raiseHand", { raised }); $("#btn-hand").classList.toggle("active", raised); };
+$("#btn-hand").onclick = () => { raised = !raised; emit("raiseHand", { raised }); $("#btn-hand").classList.toggle("active", raised); $("#btn-hand").setAttribute("aria-pressed", String(raised)); };
 $("#chat-form").onsubmit = async (event) => { event.preventDefault(); const input = $("#chat-input"); const text = input.value.trim(); if (!text) return; try { const message = await api(`/v1/chat/${encodeURIComponent(roomId)}`, { text }); if (!displayedMessages.has(message.id)) { displayedMessages.add(message.id); addChat(message.display_name, message.body, true); } emit("chatMessage", { messageId: message.id }); input.value = ""; } catch (error) { status(error.message, true); } };
 $("#reactions").onclick = (event) => { if (event.target.matches("button")) emit("reaction", { value: event.target.textContent }); };
 $("#copy-link").onclick = async () => { await navigator.clipboard.writeText(location.href); $("#copy-link").textContent = "Link copied"; setTimeout(() => $("#copy-link").textContent = "Copy joining info", 1500); };
@@ -391,13 +509,30 @@ function revokeAccess(reason) {
   accessRevoked = true;
   disconnectMedia();
   stopLocalTracks();
+  $("#current-relay").textContent = "Disconnected";
+  recordConnection("Room connection closed", "alert");
   status(reason || "Meeting access revoked.", true);
 }
 $("#btn-leave").onclick = leaveCall;
 const endCallButton = document.createElement("button"); endCallButton.type = "button"; endCallButton.className = "control danger"; endCallButton.textContent = "End meeting for all"; endCallButton.hidden = true;
 endCallButton.onclick = async () => { try { endCallButton.disabled = true; await api(`/v1/meetings/${activeMeetingId}/end`, {}); leaveCall(); } catch (error) { endCallButton.disabled = false; status(error.message, true); } };
 $("#controls").append(endCallButton);
-document.querySelectorAll("[data-panel]").forEach((button) => button.onclick = () => $("#sidepanel").classList.remove("hidden"));
+function setSidePanel(open) {
+  $("#sidepanel").classList.toggle("hidden", !open);
+  $("#toggle-panel").setAttribute("aria-expanded", String(open));
+  if (!open) $("#toggle-panel").focus();
+}
+$("#toggle-panel").onclick = () => setSidePanel($("#sidepanel").classList.contains("hidden"));
+$("#close-panel").onclick = () => setSidePanel(false);
+
+function selectSidePanelTab(people) {
+  $("#people-tab").setAttribute("aria-pressed", String(people));
+  $("#chat-tab").setAttribute("aria-pressed", String(!people));
+  $("#participant-list").hidden = !people;
+  $("#chat-content").hidden = people;
+}
+$("#people-tab").onclick = () => selectSidePanelTab(true);
+$("#chat-tab").onclick = () => selectSidePanelTab(false);
 
 function bindMediaEvents(session) {
   const { socket } = session;

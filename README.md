@@ -1,6 +1,12 @@
 # RelayShift
 
-RelayShift restores a live browser call after its media server crashes. It uses LesGoMeet’s existing Node.js API, PostgreSQL membership, Socket.IO signaling, and WebRTC client. The demo runs two mediasoup SFUs on one machine.
+RelayShift demonstrates live WebRTC failover. Kill the active mediasoup server during a two-browser call and both clients reconnect to a standby, republish their local tracks, and resume audio and video without a page refresh.
+
+**[Watch the failover demo](media/failover.webm)** · **[View the redesigned lobby](media/lobby.png)**
+
+![RelayShift after failover. Both video feeds are visible, the current relay is Standby, and the timeline records the disconnect, reconnect, and first remote video frame.](media/call-recovery.png)
+
+In an initial five-trial local benchmark, **5 of 5 calls recovered**, with a **3.45 s median** and **4.17 s slowest run** for both clients to resume video. This measures from the Docker kill request to the first presented remote frame in the slower browser. The in-call timer starts when each browser detects the disconnect.
 
 ## Run the demo
 
@@ -12,29 +18,33 @@ $env:INTERNAL_API_SECRET = [guid]::NewGuid().ToString('N')
 docker compose up --build -d
 ```
 
-Open [RelayShift](http://localhost:18083) in two browser profiles. Create two accounts, have the host create a meeting and invite the guest by email, then join both profiles with the host’s meeting code. Once both sides can see the other’s video and the header says **Live on primary**, use this command to kill that SFU.
+1. Open [RelayShift](http://localhost:18083) in two browser profiles and create a separate account in each.
+2. In the host’s room lobby, create a meeting and invite the guest by their registered email. Copy the meeting code into the guest’s lobby and join from both profiles.
+3. When both sides see remote video and the connection activity shows **Live on primary**, kill the primary.
 
 ```powershell
 docker container kill --signal SIGKILL relayshift-sfu-1
 ```
 
-Both clients should briefly lose video, reconnect automatically, and display the time from detecting the disconnect to presenting the first remote video frame. Restart the primary after video returns. The existing room stays on the standby and new rooms can go to the primary again.
+The clients move through **Reconnecting**, **Connected to standby**, and **Video recovered**. The activity panel shows the current relay and the time to the first recovered frame.
+
+Restart the primary for your next demo. The recovered room stays on its healthy standby.
 
 ```powershell
 docker container start relayshift-sfu-1
 ```
 
-## What happens during failover
+## How failover works
 
-1. Each SFU renews a three-second Redis lease every 500 ms. The lease identifies the process, including a fresh ID on restart.
-2. After checking meeting membership in PostgreSQL, the API resolves the owner in a single Redis script. It keeps the current owner while its process lease is live. Otherwise it picks the first live node in `SFU_NODES`. The join token includes the assigned process lease, and the SFU checks it before admitting the client.
-3. After losing its connection, the browser requests fresh admission for the same room. It builds new send and receive transports on the assigned SFU, republishes its local tracks, and subscribes to the other participants. Local camera and microphone tracks stay open during recovery.
+1. The Node.js API checks PostgreSQL room membership and uses an atomic Redis operation to choose a media server. Each SFU renews a three-second Redis lease every 500 ms. A restarted SFU gets a new lease identity.
+2. The API keeps the current room assignment while its lease is valid. On a lease change, the API assigns the first healthy node and issues a fresh join token bound to that process. The SFU checks the lease on admission.
+3. On disconnect, each browser requests fresh admission, reconnects signaling through Socket.IO, builds new WebRTC transports, and republishes its existing camera and microphone tracks. The browser records the first presented remote video frame.
 
-The demo covers abrupt SFU process loss. Both SFUs share one Redis instance and the same API. Recovery interrupts media while browsers rejoin. Both timing measurements end at the first presented remote video frame. The browser measures from disconnect detection and the test also measures from the Docker kill request.
+The local setup runs both media servers on one machine with shared Redis and API dependencies. The demo measures an abrupt SFU process loss and the brief media interruption while clients reconnect.
 
-## Run the browser test
+## Browser tests and benchmark
 
-Run the browser test while the demo stack is running.
+Run the test while the demo stack is running. It will kill and restart the primary.
 
 ```powershell
 npm ci --prefix apps/web
@@ -43,6 +53,6 @@ $env:RELAYSHIFT_RUNS = '1'
 npm run test:relayshift
 ```
 
-The Playwright test starts two isolated Chrome contexts with simulated devices, sends `SIGKILL` to the RelayShift primary, and waits for real video frames and inbound audio packets on the standby. It checks that both browsers keep the same local track IDs, the room stays on the standby after the primary restarts, and an old join token cannot reopen the room on the restarted primary.
+The Playwright test checks remote video frames and inbound audio packets after failover, verifies that both browsers retain their local track IDs, and checks that the room stays on the standby after the primary restarts. It also verifies that an old join token cannot reopen the room on the restarted primary.
 
-Set `RELAYSHIFT_RUNS` to up to `50` for a longer benchmark. The test reports both client timings per run, failures, and p50/p95 for successful runs using the slower of the two clients. The benchmark’s clock starts when it invokes Docker’s kill command, so that number includes Docker CLI overhead. The dedicated demo stack uses a higher API rate limit so repeated trials from one machine can complete.
+Set `RELAYSHIFT_RUNS` to a value from 1 to 50. The benchmark reports failures and both recovery times per run. Multi-run reports include p50 and p95 for successful trials, using the slower browser for each trial.

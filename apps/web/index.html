@@ -1,11 +1,178 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RelayShift — Live video failover</title>
-  <link rel="stylesheet" href="style-showcase.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f5f7fb">
+  <title>RelayShift — Resilient video rooms</title>
+  <link rel="stylesheet" href="./style-showcase.css">
 </head>
-<body><main class="shell"><header><a class="brand" href="/">Les<span>Go</span>Meet</a><span id="status">Ready to join</span></header><section id="lobby" class="lobby"><div class="intro"><p class="eyebrow">MEET BETTER, TOGETHER</p><h1>Big ideas deserve a better room.</h1><p>A focused space for the people and conversations that move work forward.</p><div class="feature-row"><span>◉ HD video</span><span>⌁ Private rooms</span><span>↗ Screen share</span></div></div><form id="join-form" class="join-card"><h2>Join the room</h2><label>Your name<input id="name" maxlength="32" placeholder="e.g. Priya Sharma" required autofocus></label><label>Meeting code<input id="room" maxlength="64" placeholder="e.g. design-sync" required></label><div class="device"><label>Camera<select id="camera"><option value="">Default camera</option></select></label><label>Microphone<select id="microphone"><option value="">Default microphone</option></select></label></div><button type="submit">Join now <span>→</span></button><p>No account required. Your meeting link is private.</p></form></section><section id="call" class="call hidden"><div class="call-heading"><div><p class="eyebrow">IN A MEETING <span class="live-dot">LIVE</span></p><h2 id="room-title"></h2></div><button id="copy-link" class="quiet">Copy joining info</button></div><section id="video-grid" aria-label="Meeting participants"></section><aside id="sidepanel" class="sidepanel hidden"><div class="tabs"><button data-panel="open">People <b id="participant-count">1</b></button><button data-panel="open">Chat</button></div><ul id="participant-list"></ul><div id="messages"></div><form id="chat-form"><input id="chat-input" placeholder="Send a message" maxlength="500"><button>↑</button></form></aside><div id="reactions" class="reactions"><button>👏</button><button>❤️</button><button>😂</button><button>🎉</button></div><footer id="controls"><button class="control" id="btn-mute">🎙<span>Mute</span></button><button class="control" id="btn-cam">◉<span>Camera</span></button><button class="control" id="btn-share">▣<span>Present</span></button><button class="control" id="btn-hand">✋<span>Raise hand</span></button><button class="control" data-panel="open">☷<span>People & chat</span></button><button class="control danger" id="btn-leave">☎<span>Leave</span></button></footer></section></main><script type="module" src="app-showcase.js"></script>
+<body>
+  <div class="shell" id="top">
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="RelayShift home"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>Relay<span>Shift</span></a>
+      <nav class="site-nav" id="lobby-nav" aria-label="Main navigation">
+        <a href="#top">Overview</a><a href="#workspace">Room lobby</a><a href="#guide">Demo guide</a>
+      </nav>
+      <span class="environment"><i></i> Local workspace</span>
+    </header>
+
+    <main>
+      <div id="lobby">
+        <section class="hero" aria-labelledby="hero-title">
+          <div class="hero-copy">
+            <p class="eyebrow"><i></i> WEBRTC FAILOVER LAB</p>
+            <h1 id="hero-title">Stay on<br class="desktop-break"> the <em>call.</em></h1>
+            <p class="hero-description">Start a video room and see both browsers reconnect when their media server goes offline.</p>
+            <div class="actions">
+              <a class="button primary" href="#workspace">Open room lobby <span aria-hidden="true">↗</span></a>
+              <a class="button secondary" href="#guide">How it works <span aria-hidden="true">↓</span></a>
+            </div>
+          </div>
+
+          <section class="network" aria-labelledby="network-title">
+            <div class="network-head">
+              <div><p class="network-kicker">MEDIA ROUTING</p><h2 id="network-title">Live topology</h2></div>
+              <span class="live-indicator"><i></i> Health checks</span>
+            </div>
+            <div class="topology">
+              <div class="clients">
+                <div class="client"><span class="screen-icon" aria-hidden="true"></span><span>Host browser</span></div>
+                <div class="client"><span class="screen-icon" aria-hidden="true"></span><span>Guest browser</span></div>
+              </div>
+              <div class="route-lines" aria-hidden="true"><i></i><i></i><span>WebRTC</span></div>
+              <div class="nodes">
+                <article class="node">
+                  <div class="node-icon"><i></i><i></i><i></i></div>
+                  <div class="node-info"><h3>Primary SFU</h3><span class="node-state" data-node-state="primary">Checking…</span></div>
+                </article>
+                <article class="node standby">
+                  <div class="node-icon"><i></i><i></i><i></i></div>
+                  <div class="node-info"><h3>Standby SFU</h3><span class="node-state" data-node-state="standby">Checking…</span></div>
+                </article>
+              </div>
+            </div>
+            <div class="network-foot"><span>Routing coordinated by Redis</span><span class="network-key"><i></i> Fallback path</span></div>
+          </section>
+        </section>
+
+        <section class="workspace" id="workspace" aria-labelledby="workspace-title">
+          <div class="section-head">
+            <div><h2 id="workspace-title">Room lobby</h2><p>Join with a code or sign in to host a room.</p></div>
+            <span id="lobby-status-slot"><span class="status" id="status" role="status">Ready to join</span></span>
+          </div>
+          <div class="workspace-grid">
+            <form id="join-form" class="panel form-panel">
+              <div class="panel-heading"><span class="panel-symbol" aria-hidden="true">↗</span><div><h3>Join a room</h3><p>Use the code shared by your host.</p></div></div>
+              <label>Meeting code<input id="room" maxlength="64" placeholder="Enter meeting code" autocomplete="off" spellcheck="false" required></label>
+              <div class="device">
+                <label>Camera<select id="camera"><option value="">Default camera</option></select></label>
+                <label>Microphone<select id="microphone"><option value="">Default microphone</option></select></label>
+              </div>
+              <button type="submit" class="button primary">Join now <span aria-hidden="true">→</span></button>
+              <p class="field-note">Your browser asks for camera and microphone access when you join.</p>
+            </form>
+
+            <section class="panel form-panel" id="account-panel" aria-labelledby="account-title">
+              <div class="panel-heading"><span class="panel-symbol" aria-hidden="true">◎</span><div><h3 id="account-title">Your account</h3><p>Sign in to join or create private rooms.</p></div></div>
+              <form id="auth-form">
+                <label>Email<input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+                <div class="device">
+                  <label>Password<input id="auth-password" type="password" minlength="12" maxlength="128" autocomplete="current-password" placeholder="At least 12 characters" required></label>
+                  <label>Display name <span class="label-detail">for new accounts</span><input id="auth-name" maxlength="80" autocomplete="name" placeholder="Your name"></label>
+                </div>
+                <div class="actions"><button type="submit" class="button primary">Sign in</button><button type="button" class="button secondary" id="register">Create account</button></div>
+              </form>
+            </section>
+
+            <section class="panel form-panel" id="host-panel" aria-labelledby="host-title" hidden>
+              <div class="panel-heading host-heading"><span class="panel-symbol" aria-hidden="true">+</span><div><h3 id="host-title">Host a room</h3><p>Create a room and invite participants by email.</p></div><button type="button" id="sign-out" class="button text-button">Sign out</button></div>
+              <form id="create-form">
+                <label>Meeting title<input id="meeting-title" maxlength="160" value="RelayShift demo" required></label>
+                <button type="submit" id="create-meeting" class="button primary">Create meeting</button>
+              </form>
+              <form id="invite-form">
+                <label>Participant email<input id="invite-email" type="email" placeholder="guest@example.com" required></label>
+                <button type="submit" id="invite-user" class="button secondary">Add participant</button>
+              </form>
+              <ul id="member-list" class="management-list" aria-label="Meeting members"></ul>
+              <details class="management">
+                <summary>Meetings and notifications</summary>
+                <div class="actions">
+                  <button type="button" class="button secondary" id="show-meetings">Show my meetings</button>
+                  <button type="button" class="button secondary" id="show-notifications">Show notifications</button>
+                  <button type="button" class="button text-button" id="end-selected">End selected meeting</button>
+                </div>
+                <ul id="meeting-list" class="management-list" aria-label="Your meetings"></ul>
+                <ul id="notification-list" class="management-list" aria-label="Notifications"></ul>
+              </details>
+            </section>
+          </div>
+        </section>
+
+        <section class="guide" id="guide" aria-labelledby="guide-title">
+          <div class="section-head"><div><h2 id="guide-title">Run a failover demo</h2><p>Follow the recovery from inside your room.</p></div></div>
+          <ol class="guide-steps">
+            <li><h3>Connect two browsers</h3><p>Create a meeting, invite a second account, and join from two browser profiles.</p></li>
+            <li><h3>Stop the primary</h3><p>Wait for video on both sides. Then stop the primary SFU from your local terminal.</p></li>
+            <li><h3>Watch video return</h3><p>The activity panel shows the disconnect, the replacement relay, and the first recovered frame.</p></li>
+          </ol>
+          <details class="commands"><summary>Show Docker commands</summary>
+            <div><span>Stop the primary</span><code>docker container kill --signal SIGKILL relayshift-sfu-1</code></div>
+            <div><span>Start the primary again</span><code>docker container start relayshift-sfu-1</code></div>
+          </details>
+        </section>
+        <footer class="site-footer"><a href="#top">RelayShift</a><span>Local WebRTC failover demo</span></footer>
+      </div>
+
+      <section id="call" class="call hidden" aria-labelledby="call-title">
+        <div class="call-heading">
+          <div><p class="eyebrow"><i></i> LIVE ROOM</p><h1 id="call-title" tabindex="-1">Call workspace</h1><p class="room-code">Meeting code <code id="room-title"></code></p></div>
+          <button type="button" id="copy-link" class="button secondary">Copy joining info</button>
+        </div>
+        <div class="call-grid">
+          <div class="stage">
+            <div class="stage-head"><h2>Video</h2><span id="stage-count">1 participant</span></div>
+            <section id="video-grid" aria-label="Meeting participants"></section>
+            <div id="reactions" class="reactions" aria-label="Reactions">
+              <button type="button" aria-label="Applaud">👏</button><button type="button" aria-label="Love">❤️</button><button type="button" aria-label="Laugh">😂</button><button type="button" aria-label="Celebrate">🎉</button>
+            </div>
+            <div id="controls" class="call-controls" aria-label="Call controls">
+              <button type="button" class="control" id="btn-mute"><span>Mute</span></button>
+              <button type="button" class="control" id="btn-cam"><span>Camera</span></button>
+              <button type="button" class="control" id="btn-share"><span>Present</span></button>
+              <button type="button" class="control" id="btn-hand" aria-pressed="false"><span>Raise hand</span></button>
+              <button type="button" id="toggle-panel" class="control" aria-controls="sidepanel" aria-expanded="false">People &amp; chat</button>
+              <button type="button" class="control danger" id="btn-leave">Leave</button>
+            </div>
+          </div>
+          <div class="call-sidebar">
+            <section class="panel activity" aria-labelledby="activity-title">
+              <div class="activity-head"><h2 id="activity-title">Connection activity</h2><div id="call-status-slot"></div></div>
+              <div class="connection-metrics">
+                <div><span>Current relay</span><strong id="current-relay">Connecting…</strong></div>
+                <div><span>Last recovery</span><strong id="last-recovery">—</strong></div>
+              </div>
+              <p id="activity-empty" class="field-note">Connection events will appear here.</p>
+              <ol id="connection-events" class="timeline" aria-label="Connection events"></ol>
+            </section>
+            <aside id="sidepanel" class="panel sidepanel hidden" aria-label="People and chat">
+              <div class="tabs">
+                <button type="button" id="people-tab" aria-controls="participant-list" aria-pressed="false">People <span id="participant-count">1</span></button>
+                <button type="button" id="chat-tab" aria-controls="chat-content" aria-pressed="true">Chat</button>
+                <button type="button" id="close-panel" aria-label="Close people and chat">×</button>
+              </div>
+              <ul id="participant-list" hidden></ul>
+              <div id="chat-content">
+                <div id="messages" role="log" aria-label="Chat messages"></div>
+                <form id="chat-form"><input id="chat-input" aria-label="Message" placeholder="Send a message" maxlength="500"><button type="submit" class="button primary" aria-label="Send">↑</button></form>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="./app-showcase.js"></script>
 </body>
 </html>
