@@ -1,16 +1,46 @@
 # RelayShift
 
-RelayShift demonstrates live WebRTC failover. Kill the active mediasoup server during a two-browser call and both clients reconnect to a standby, republish their local tracks, and resume audio and video without a page refresh.
+RelayShift is a WebRTC video calling app that recovers when its media server crashes. Both browsers reconnect to a standby, republish their camera and microphone tracks, and resume the call without refreshing the page.
 
-**[Watch the failover demo](media/failover.webm)** · **[View the redesigned lobby](media/lobby.png)**
+**[Watch the failover recording](media/failover.webm)** · [Open the video directly](https://raw.githubusercontent.com/Pyara-Singh/RelayShift/main/media/failover.webm) · [View the lobby](media/lobby.png)
 
-![RelayShift after failover. Both video feeds are visible, the current relay is Standby, and the timeline records the disconnect, reconnect, and first remote video frame.](media/call-recovery.png)
+The recording and screenshots are public and require no sign-in. The recording shows a live call, a real `SIGKILL` on the primary media server, and both browsers recovering on the standby. The cameras are simulated.
 
-In an initial five-trial local benchmark, **5 of 5 calls recovered**, with a **3.45 s median** and **4.17 s slowest run** for both clients to resume video. This measures from the Docker kill request to the first presented remote frame in the slower browser. The in-call timer starts when each browser detects the disconnect.
+![RelayShift after failover. Both video feeds are visible, the current relay is Standby, and the timeline shows the disconnect, reconnection, and first remote frame.](media/call-recovery.png)
 
-## Run the demo
+## Recovery benchmark
 
-Start the dedicated stack from this repository in PowerShell with Docker Desktop running.
+The smaller warm standby recovered in **8 of 8** local crash tests, with a **3.36 s median** to video and a **3.72 s p95**. The initial five-trial benchmark measured a 3.45 s median. The table compares both standby configurations using the same local setup and test.
+
+| Standby configuration | Successful recoveries | p50 to video | p95 to video |
+| --- | ---: | ---: | ---: |
+| Default, no container resource caps | 8/8 | 3.46 s | 4.16 s |
+| 0.50 vCPU and 192 MiB RAM | 8/8 | 3.36 s | 3.72 s |
+
+Each trial used two Chrome contexts, one two-person room, and a real primary process kill. The benchmark starts when the test issues the Docker kill command and ends when the slower browser presents its first remote frame. The UI timer starts at disconnect detection. The test also verifies inbound audio and checks that both browsers retain their local track IDs.
+
+## How failover works
+
+```mermaid
+flowchart LR
+    Browsers[Browsers] <-->|WebRTC| Primary[Primary mediasoup SFU]
+    Browsers -. WebRTC after failover .-> Standby[Standby mediasoup SFU]
+    Browsers -->|Fresh join request| API[Express API]
+    API -->|Verify room membership| PG[(PostgreSQL)]
+    API -->|Assign a live relay| Redis[(Redis)]
+    Primary -->|Renew lease| Redis
+    Standby -->|Renew lease| Redis
+```
+
+1. **Assign a relay.** The Express API checks room membership in PostgreSQL. An atomic Redis operation keeps a room on its current media server while that process holds a valid lease. Each server renews a three-second lease every 500 ms.
+2. **Reconnect.** On disconnect, each browser requests a fresh join token bound to the chosen process. It rebuilds Socket.IO signaling and WebRTC transports, then republishes its existing media tracks.
+3. **Measure the return.** The call UI logs the disconnect, reconnection, and first presented remote video frame. A recovered room stays on the healthy standby when the old primary restarts.
+
+The Vite frontend shows relay health in the lobby and the recovery timeline in the call. The Docker Compose setup runs both media servers on one machine and shares the API and Redis. The benchmark covers process failure and one two-person room. Hosted capacity and host-level failover need separate testing.
+
+## Run locally
+
+Start Docker Desktop, then run these commands in PowerShell from the repository root.
 
 ```powershell
 $env:JOIN_TOKEN_SECRET = [guid]::NewGuid().ToString('N')
@@ -19,40 +49,38 @@ docker compose up --build -d
 ```
 
 1. Open [RelayShift](http://localhost:18083) in two browser profiles and create a separate account in each.
-2. In the host’s room lobby, create a meeting and invite the guest by their registered email. Copy the meeting code into the guest’s lobby and join from both profiles.
-3. When both sides see remote video and the connection activity shows **Live on primary**, kill the primary.
+2. Create a meeting as the host and invite the guest by their registered email. Enter the meeting code in both browsers and join.
+3. When both browsers show remote video and the call shows **Live on primary**, kill the primary.
 
 ```powershell
 docker container kill --signal SIGKILL relayshift-sfu-1
 ```
 
-The clients move through **Reconnecting**, **Connected to standby**, and **Video recovered**. The activity panel shows the current relay and the time to the first recovered frame.
-
-Restart the primary for your next demo. The recovered room stays on its healthy standby.
+Watch the call recover and inspect **Connection activity**. Restart the primary when you are ready for another run.
 
 ```powershell
 docker container start relayshift-sfu-1
 ```
 
-## How failover works
+### Smaller warm standby
 
-1. The Node.js API checks PostgreSQL room membership and uses an atomic Redis operation to choose a media server. Each SFU renews a three-second Redis lease every 500 ms. A restarted SFU gets a new lease identity.
-2. The API keeps the current room assignment while its lease is valid. On a lease change, the API assigns the first healthy node and issues a fresh join token bound to that process. The SFU checks the lease on admission.
-3. On disconnect, each browser requests fresh admission, reconnects signaling through Socket.IO, builds new WebRTC transports, and republishes its existing camera and microphone tracks. The browser records the first presented remote video frame.
+Use the same secret environment variables and load the override below. The standby stays ready with 0.50 vCPU and 192 MiB RAM. The primary uses its default resource settings.
 
-The local setup runs both media servers on one machine with shared Redis and API dependencies. The demo measures an abrupt SFU process loss and the brief media interruption while clients reconnect.
+```powershell
+docker compose -f compose.yaml -f infra/compose.small-standby.yaml up --build -d
+```
 
-## Browser tests and benchmark
+Run `docker compose up -d` from the repository root to return to the default standby.
 
-Run the test while the demo stack is running. It will kill and restart the primary.
+## Run the browser benchmark
+
+With the stack running and Chrome installed, run the Playwright test. It kills and restarts the primary during each trial.
 
 ```powershell
 npm ci --prefix apps/web
 $env:CHROME_PATH = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
-$env:RELAYSHIFT_RUNS = '1'
+$env:RELAYSHIFT_RUNS = '8'
 npm run test:relayshift
 ```
 
-The Playwright test checks remote video frames and inbound audio packets after failover, verifies that both browsers retain their local track IDs, and checks that the room stays on the standby after the primary restarts. It also verifies that an old join token cannot reopen the room on the restarted primary.
-
-Set `RELAYSHIFT_RUNS` to a value from 1 to 50. The benchmark reports failures and both recovery times per run. Multi-run reports include p50 and p95 for successful trials, using the slower browser for each trial.
+Set `RELAYSHIFT_RUNS` from 1 to 50. The test reports failures and the time to video per browser, along with p50 and p95 for successful trials when running more than once. It checks that a recovered room stays on the standby and that the restarted primary rejects a stale join token.

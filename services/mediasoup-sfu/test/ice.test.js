@@ -11,9 +11,11 @@ test('TURN credentials expire and use the configured shared secret', () => {
   assert.equal(result[1].credential, createHmac('sha1', config.turnSecret).update(result[1].username).digest('base64'));
 });
 test('TURN configuration rejects a missing shared secret', () => {
-  const prior = process.env.TURN_URLS;
-  const previousSecret = process.env.TURN_SECRET;
-  process.env.TURN_URLS = 'turn:example.test'; delete process.env.TURN_SECRET;
-  try { assert.throws(() => loadConfig(), /TURN_SECRET/); }
-  finally { if (prior === undefined) delete process.env.TURN_URLS; else process.env.TURN_URLS = prior; if (previousSecret === undefined) delete process.env.TURN_SECRET; else process.env.TURN_SECRET = previousSecret; }
+  const inheritedEnvironment = process.env;
+  process.env = { TURN_URLS: 'turn:example.test' };
+  try {
+    assert.throws(() => loadConfig(), /TURN_SECRET/);
+  } finally {
+    process.env = inheritedEnvironment;
+  }
 });

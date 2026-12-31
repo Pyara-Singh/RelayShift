@@ -1,0 +1,5 @@
+services:
+  sfu-standby:
+    cpus: 0.50
+    mem_limit: 192m
+    memswap_limit: 192m
