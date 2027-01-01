@@ -74,6 +74,8 @@ Run `docker compose up -d` from the repository root to return to the default sta
 
 ## Run the browser benchmark
 
+GitHub Actions runs one two-browser crash trial with the [smaller standby](infra/compose.small-standby.yaml) on pushes and pull requests. [View the CI runs](https://github.com/Pyara-Singh/RelayShift/actions/workflows/ci.yml).
+
 With the stack running and Chrome installed, run the Playwright test. It kills and restarts the primary during each trial.
 
 ```powershell

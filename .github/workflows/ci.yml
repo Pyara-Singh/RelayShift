@@ -32,3 +32,35 @@ jobs:
       - run: npm test --prefix apps/api
       - run: npm test --prefix services/mediasoup-sfu
       - run: npm run build --prefix apps/web
+
+  browser-failover:
+    name: Two-browser failover
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      JOIN_TOKEN_SECRET: ci-join-token-secret-with-at-least-32-chars
+      INTERNAL_API_SECRET: ci-internal-api-secret-with-at-least-32-chars
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install browser test dependencies
+        working-directory: apps/web
+        run: |
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+      - name: Start RelayShift with the smaller standby
+        run: docker compose -f compose.yaml -f infra/compose.small-standby.yaml up -d --build
+      - name: Verify media recovery after a primary SFU crash
+        run: npm run test:relayshift
+      - name: Print container logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml -f infra/compose.small-standby.yaml logs --no-color --tail=150
+      - name: Stop the CI stack
+        if: always()
+        run: docker compose -f compose.yaml -f infra/compose.small-standby.yaml down --volumes
